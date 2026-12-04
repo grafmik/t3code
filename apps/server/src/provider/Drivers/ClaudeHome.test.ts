@@ -69,6 +69,28 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("gives homes that share only their projects folder one continuation key", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
+        const main = path.join(root, ".claude");
+        const second = path.join(root, ".claude-second-account");
+        const unrelated = path.join(root, ".claude-unrelated");
+        yield* fileSystem.makeDirectory(path.join(main, "projects"), { recursive: true });
+        yield* fileSystem.makeDirectory(second);
+        yield* fileSystem.symlink(path.join(main, "projects"), path.join(second, "projects"));
+        yield* fileSystem.makeDirectory(path.join(unrelated, "projects"), { recursive: true });
+
+        const direct = yield* makeClaudeContinuationGroupKey({ homePath: main });
+        expect(direct).toBe(`claude:home:${main}`);
+        expect(yield* makeClaudeContinuationGroupKey({ homePath: second })).toBe(direct);
+        expect(yield* makeClaudeContinuationGroupKey({ homePath: unrelated })).not.toBe(direct);
+        // Logins stay apart: the second account still runs with its own config directory.
+        expect((yield* makeClaudeEnvironment({ homePath: second })).CLAUDE_CONFIG_DIR).toBe(second);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("separates capability probes by cwd", () =>
       Effect.gen(function* () {
         const config = { binaryPath: "claude", homePath: "" };
