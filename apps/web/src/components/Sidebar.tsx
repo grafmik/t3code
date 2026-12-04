@@ -136,6 +136,7 @@ import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
+import { registerDeleteAndAdvance } from "../deleteAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
@@ -1706,6 +1707,53 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's settle handler in the module-level settleAndAdvance registry
   useEffect(() => registerSettleAndAdvance(attemptSettle), [attemptSettle]);
+  // T4: the delete shortcut opens the row below the deleted thread (above it at the end of the
+  // list), whatever its section: unlike settle, settled and snoozed rows count, since deleting
+  // them one after the other is the point. Side chats go with their parent, so they are skipped.
+  const planNavigationAfterDelete = (threadKey: string): (() => void) | null => {
+    if (readRouteThreadKey(router) !== threadKey) return null;
+    const deleted = threadByKeyRef.current.get(threadKey);
+    const orderedKeys = orderedThreadKeysRef.current;
+    const index = orderedKeys.indexOf(threadKey);
+    const candidates =
+      index === -1
+        ? []
+        : [...orderedKeys.slice(index + 1), ...orderedKeys.slice(0, index).toReversed()];
+    for (const key of candidates) {
+      const thread = threadByKeyRef.current.get(key);
+      if (!thread || (deleted && thread.lineage.parentThreadId === deleted.id)) continue;
+      return () => navigateToThread(scopeThreadRef(thread.environmentId, thread.id));
+    }
+    return planForwardNavigation(threadKey);
+  };
+  const attemptDelete = (threadRef: ScopedThreadRef) => {
+    void (async () => {
+      const threadKey = scopedThreadKey(threadRef);
+      const navigateAfterDelete = planNavigationAfterDelete(threadKey);
+      if (navigateAfterDelete) departRouteThread(threadKey);
+      const result = await deleteThread(threadRef, {
+        skipFallbackNavigation: navigateAfterDelete !== null,
+      });
+      // A missing thread means cleanup failed after deletion; deleteThread already toasted that.
+      if (result._tag === "Failure" && readThreadShell(threadRef) !== null) {
+        stayOnRouteThread(threadKey);
+        if (!isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt("Failed to delete thread"),
+              description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+            }),
+          );
+        }
+        return;
+      }
+      navigateAfterDelete?.();
+    })();
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's delete handler in the module-level deleteAndAdvance registry
+  useEffect(() => registerDeleteAndAdvance(attemptDelete), [attemptDelete]);
   const settleThreads = (threadKeys: readonly string[]) => {
     const coSettlingKeys = new Set(threadKeys);
     for (const threadKey of threadKeys) {

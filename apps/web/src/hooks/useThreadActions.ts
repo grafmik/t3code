@@ -473,7 +473,8 @@ export function useThreadActions() {
 
   const deleteThread = async (
     target: ScopedThreadRef,
-    opts: { deletedThreadKeys?: ReadonlySet<string> } = {},
+    // T4: skipFallbackNavigation lets the caller open the next thread itself.
+    opts: { deletedThreadKeys?: ReadonlySet<string>; skipFallbackNavigation?: boolean } = {},
   ) => {
     const permissionFailure = threadOperationFailure(target);
     if (permissionFailure) return permissionFailure;
@@ -662,7 +663,7 @@ export function useThreadActions() {
     clearTerminalUiState(threadRef);
     clearDeletedThreadPanelState(threadRef);
 
-    if (shouldNavigateToFallback && !navigatedDuringDelete) {
+    if (shouldNavigateToFallback && !navigatedDuringDelete && !opts.skipFallbackNavigation) {
       const fallbackThread = fallbackThreadId
         ? readThreadShell(scopeThreadRef(threadRef.environmentId, fallbackThreadId))
         : null;
